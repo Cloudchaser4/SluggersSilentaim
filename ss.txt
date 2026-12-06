@@ -1,0 +1,368 @@
+--[[ 
+    Silent Aim V35 - Ultimate Combo (Single GUI + Chams ESP)
+    Place as LocalScript in StarterPlayerScripts
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Camera = Workspace.CurrentCamera
+
+local LocalPlayer = Players.LocalPlayer
+
+local CONFIG = {
+    SilentAim = true,
+    FOVRadius = 150,
+    ShowFOV = true,
+    InfiniteAmmo = true,
+    RapidFire = true,
+    
+    -- ESP Configs
+    ESPEnabled = true,
+    ESPVisibleColor = Color3.fromRGB(0, 255, 0),   -- Green
+    ESPHiddenColor = Color3.fromRGB(255, 0, 0),    -- Red
+    ESPUpdateRate = 0.05,
+}
+
+-- ============================================================
+-- GUI SETUP (Isang Panel Lang)
+-- ============================================================
+local fovGui = Instance.new("ScreenGui")
+fovGui.Name = "SilentAimMaster"
+fovGui.ResetOnSpawn = false
+fovGui.IgnoreGuiInset = true
+fovGui.DisplayOrder = 999
+fovGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local fovCircle = Instance.new("Frame")
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Size = UDim2.fromOffset(CONFIG.FOVRadius * 2, CONFIG.FOVRadius * 2)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.BackgroundTransparency = 1
+fovCircle.BorderSizePixel = 0
+fovCircle.Parent = fovGui
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Color = Color3.new(1,1,1)
+fovStroke.Thickness = 1.5
+fovStroke.Transparency = 0.5
+fovStroke.Parent = fovCircle
+Instance.new("UICorner", fovCircle).CornerRadius = UDim.new(1,0)
+
+local panel = Instance.new("Frame")
+panel.AnchorPoint = Vector2.new(0.5, 0.5)
+panel.Position = UDim2.fromScale(0.5, 0.5)
+panel.Size = UDim2.fromOffset(160, 280) -- Pinalaki para magkasya lahat
+panel.BackgroundColor3 = Color3.fromRGB(20,20,20)
+panel.BackgroundTransparency = 0.2
+panel.BorderSizePixel = 0
+panel.Parent = fovGui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0,8)
+local ps = Instance.new("UIStroke", panel)
+ps.Color = Color3.new(1,1,1); ps.Transparency = 0.6
+
+local dragBar = Instance.new("TextButton")
+dragBar.Size = UDim2.new(1, 0, 0, 24)
+dragBar.BackgroundColor3 = Color3.fromRGB(35,35,35)
+dragBar.Text = "≡ DRAG ME"
+dragBar.TextColor3 = Color3.new(1,1,1)
+dragBar.Font = Enum.Font.GothamBold
+dragBar.TextSize = 12
+dragBar.BorderSizePixel = 0
+dragBar.Parent = panel
+Instance.new("UICorner", dragBar).CornerRadius = UDim.new(0,8)
+
+local function makeBtn(text, y, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1,-12,0,26)
+    b.Position = UDim2.new(0,6,0,y)
+    b.BackgroundColor3 = color
+    b.BackgroundTransparency = 0.2
+    b.Text = text
+    b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.BorderSizePixel = 0
+    b.Parent = panel
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0,6)
+    return b
+end
+
+local toggleBtn  = makeBtn("AIM: ON", 28, Color3.fromRGB(0,150,0))
+local espBtn     = makeBtn("ESP: ON", 58, Color3.fromRGB(0,150,0))
+local fovBtn     = makeBtn("FOV: SHOW", 88, Color3.fromRGB(40,40,40))
+local ammoBtn    = makeBtn("AMMO: INF", 118, Color3.fromRGB(0,150,0))
+local rapidBtn   = makeBtn("RAPID: ON", 148, Color3.fromRGB(0,150,0))
+local sizeUpBtn  = makeBtn("FOV +", 178, Color3.fromRGB(40,40,40))
+local sizeDnBtn  = makeBtn("FOV -", 208, Color3.fromRGB(40,40,40))
+local hideBtn    = makeBtn("HIDE PANEL", 238, Color3.fromRGB(120,30,30))
+
+local dragging, dragStart, startPos
+dragBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = panel.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - dragStart
+        panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- ============================================================
+-- SILENT AIM LOGIC (Head Only)
+-- ============================================================
+local function getHumanoid(c) return c and c:FindFirstChildOfClass("Humanoid") end
+
+local function getClosestTarget()
+    local closestPart, closestDist = nil, math.huge
+    local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj:IsA("Model") then
+            local hum = getHumanoid(obj)
+            if hum then
+                local player = Players:GetPlayerFromCharacter(obj)
+                if player and player ~= LocalPlayer then
+                    local head = obj:FindFirstChild("Head")
+                    if head then
+                        local sp = Camera:WorldToViewportPoint(head.Position)
+                        local dx = sp.X - center.X
+                        local dy = sp.Y - center.Y
+                        local screenDist = math.sqrt(dx*dx + dy*dy)
+                        if screenDist <= CONFIG.FOVRadius and screenDist < closestDist then
+                            closestDist = screenDist
+                            closestPart = head
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closestPart
+end
+
+local hookedCastFunction = nil
+local hookedMouseGet = nil
+local gunHandlerModule = nil
+
+local function forceRehook()
+    local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+    if not playerScripts then return end
+    
+    local runFramework = playerScripts:FindFirstChild("RunFramework")
+    local playerClass = runFramework and runFramework:FindFirstChild("PlayerClass")
+    
+    local cosmetic = playerClass and playerClass:FindFirstChild("CosmeticRaycast") or playerScripts:FindFirstChild("CosmeticRaycast", true)
+    if cosmetic then
+        local success, mod = pcall(require, cosmetic)
+        if success and type(mod) == "table" and mod.Cast then
+            if mod.Cast ~= hookedCastFunction then
+                local orig = mod.Cast
+                mod.Cast = function(origin, direction, params)
+                    if CONFIG.SilentAim then
+                        local targetPart = getClosestTarget()
+                        if targetPart then direction = targetPart.Position - origin end
+                    end
+                    return orig(origin, direction, params)
+                end
+                hookedCastFunction = mod.Cast
+            end
+        end
+    end
+
+    local mousePos = playerClass and playerClass:FindFirstChild("MousePosition") or playerScripts:FindFirstChild("MousePosition", true)
+    if mousePos then
+        local success, mod = pcall(require, mousePos)
+        if success and type(mod) == "table" and mod.Get then
+            if mod.Get ~= hookedMouseGet then
+                local orig = mod.Get
+                mod.Get = function(p1, p2)
+                    if CONFIG.SilentAim then
+                        local targetPart = getClosestTarget()
+                        if targetPart then
+                            local origin = workspace.CurrentCamera.CFrame.Position
+                            local dir = (targetPart.Position - origin).Unit * 5000
+                            local params = RaycastParams.new()
+                            params.FilterType = Enum.RaycastFilterType.Exclude
+                            params.FilterDescendantsInstances = {p1}
+                            local r = workspace:Raycast(origin, dir, params)
+                            if r then return r.Position, r.Instance, r.Normal end
+                        end
+                    end
+                    return orig(p1, p2)
+                end
+                hookedMouseGet = mod.Get
+            end
+        end
+    end
+
+    local gunHandler = playerClass and playerClass:FindFirstChild("GunHandler") or playerScripts:FindFirstChild("GunHandler", true)
+    if gunHandler then
+        local success, mod = pcall(require, gunHandler)
+        if success and type(mod) == "table" then
+            gunHandlerModule = mod
+            if CONFIG.RapidFire and mod.Bullet then pcall(function() mod.Bullet.RPM = 9999 end) end
+            if mod.Bullet then pcall(function() mod.Bullet.Spread = false end) end
+        end
+    end
+end
+
+-- Continuous Ammo/Rapid Injection
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if LocalPlayer.Character then
+            local tool = LocalPlayer.Character:FindFirstChildOfClass("Tool")
+            if tool and tool:GetAttribute("FrameworkTool") then
+                if CONFIG.InfiniteAmmo then
+                    local mod = gunHandlerModule
+                    if mod and mod.Bullet and mod.Bullet.Capacity then
+                        tool:SetAttribute("AmmoInMag", mod.Bullet.Capacity)
+                    else
+                        tool:SetAttribute("AmmoInMag", 999)
+                    end
+                end
+                if CONFIG.RapidFire and gunHandlerModule and gunHandlerModule.Bullet then
+                    tool:SetAttribute("RPM", 9999)
+                end
+            end
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(forceRehook)
+LocalPlayer.CharacterAdded:Connect(function()
+    hookedCastFunction = nil
+    hookedMouseGet = nil
+    gunHandlerModule = nil
+    task.wait(1)
+    forceRehook()
+end)
+
+-- ============================================================
+-- CHAMS ESP LOGIC
+-- ============================================================
+local ESP_Folder = Instance.new("Folder", Workspace)
+ESP_Folder.Name = "ChamsESP_Folder"
+local activeHighlights = {}
+local lastUpdate = 0
+
+local function isVisible(char)
+    if not char or not char:FindFirstChild("Head") then return false end
+    local myChar = LocalPlayer.Character
+    if not myChar then return false end
+    
+    local origin = Camera.CFrame.Position
+    local targetPos = char.Head.Position
+    local dir = targetPos - origin
+    
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = {myChar, ESP_Folder, char}
+    rayParams.IgnoreWater = true
+    
+    local result = Workspace:Raycast(origin, dir, rayParams)
+    if not result then return true end
+    if (result.Position - origin).Magnitude >= (dir.Magnitude - 1) then return true end
+    
+    return false
+end
+
+RunService.RenderStepped:Connect(function()
+    -- FOV Circle Logic
+    if CONFIG.ShowFOV then
+        fovCircle.Visible = true
+        fovCircle.Size = UDim2.fromOffset(CONFIG.FOVRadius * 2, CONFIG.FOVRadius * 2)
+    else
+        fovCircle.Visible = false
+    end
+
+    -- ESP Logic
+    if CONFIG.ESPEnabled then
+        local currentTime = os.clock()
+        if currentTime - lastUpdate >= CONFIG.ESPUpdateRate then
+            lastUpdate = currentTime
+            
+            for _, player in ipairs(Players:GetPlayers()) do
+                if player ~= LocalPlayer then
+                    local char = player.Character
+                    if char and char:FindFirstChild("Humanoid") and char.Humanoid.Health > 0 then
+                        if not activeHighlights[char] then
+                            local highlight = Instance.new("Highlight")
+                            highlight.Name = "ESP_" .. player.Name
+                            highlight.Adornee = char
+                            highlight.FillTransparency = 1
+                            highlight.OutlineTransparency = 0
+                            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                            highlight.Parent = ESP_Folder
+                            activeHighlights[char] = highlight
+                        end
+                        
+                        local hl = activeHighlights[char]
+                        if hl then
+                            -- Visible (Green) or Behind Wall (Red)
+                            if isVisible(char) then hl.OutlineColor = CONFIG.ESPVisibleColor
+                            else hl.OutlineColor = CONFIG.ESPHiddenColor end
+                        end
+                    elseif activeHighlights[char] then
+                        activeHighlights[char]:Destroy()
+                        activeHighlights[char] = nil
+                    end
+                end
+            end
+            
+            -- Cleanup dead/missing
+            for c, h in pairs(activeHighlights) do
+                if not c.Parent or not c:FindFirstChild("Humanoid") or c.Humanoid.Health <= 0 then
+                    h:Destroy()
+                    activeHighlights[c] = nil
+                end
+            end
+        end
+    else
+        for c, h in pairs(activeHighlights) do h:Destroy() end
+        table.clear(activeHighlights)
+    end
+end)
+
+-- ============================================================
+-- BUTTONS
+-- ============================================================
+toggleBtn.MouseButton1Click:Connect(function()
+    CONFIG.SilentAim = not CONFIG.SilentAim
+    toggleBtn.Text = CONFIG.SilentAim and "AIM: ON" or "AIM: OFF"
+    toggleBtn.BackgroundColor3 = CONFIG.SilentAim and Color3.fromRGB(0,150,0) or Color3.fromRGB(120,30,30)
+end)
+
+espBtn.MouseButton1Click:Connect(function()
+    CONFIG.ESPEnabled = not CONFIG.ESPEnabled
+    espBtn.Text = CONFIG.ESPEnabled and "ESP: ON" or "ESP: OFF"
+    espBtn.BackgroundColor3 = CONFIG.ESPEnabled and Color3.fromRGB(0,150,0) or Color3.fromRGB(120,30,30)
+end)
+
+fovBtn.MouseButton1Click:Connect(function()
+    CONFIG.ShowFOV = not CONFIG.ShowFOV
+    fovBtn.Text = CONFIG.ShowFOV and "FOV: SHOW" or "FOV: HIDE"
+end)
+
+ammoBtn.MouseButton1Click:Connect(function()
+    CONFIG.InfiniteAmmo = not CONFIG.InfiniteAmmo
+    ammoBtn.Text = CONFIG.InfiniteAmmo and "AMMO: INF" or "AMMO: NORMAL"
+    ammoBtn.BackgroundColor3 = CONFIG.InfiniteAmmo and Color3.fromRGB(0,150,0) or Color3.fromRGB(120,30,30)
+end)
+
+rapidBtn.MouseButton1Click:Connect(function()
+    CONFIG.RapidFire = not CONFIG.RapidFire
+    rapidBtn.Text = CONFIG.RapidFire and "RAPID: ON" or "RAPID: OFF"
+    rapidBtn.BackgroundColor3 = CONFIG.RapidFire and Color3.fromRGB(0,150,0) or Color3.fromRGB(120,30,30)
+end)
+
+sizeUpBtn.MouseButton1Click:Connect(function() CONFIG.FOVRadius = math.min(500, CONFIG.FOVRadius + 25) end)
+sizeDnBtn.MouseButton1Click:Connect(function() CONFIG.FOVRadius = math.max(25, CONFIG.FOVRadius - 25) end)
+hideBtn.MouseButton1Click:Connect(function() panel.Visible = not panel.Visible end)
